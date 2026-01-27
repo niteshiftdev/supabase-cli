@@ -50,6 +50,9 @@ func Run(ctx context.Context, fsys afero.Fs, excludedContainers []string, ignore
 		if err := flags.LoadConfig(fsys); err != nil {
 			return err
 		}
+		if err := utils.InitStaticHosts(ctx); err != nil {
+			return err
+		}
 		if err := utils.AssertSupabaseDbIsRunning(); err == nil {
 			fmt.Fprintln(os.Stderr, utils.Aqua("supabase start")+" is already running.")
 			names := status.CustomName{}

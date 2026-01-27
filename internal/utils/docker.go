@@ -65,7 +65,14 @@ func DockerNetworkCreateIfNotExists(ctx context.Context, mode container.NetworkM
 	if !isUserDefined(mode) {
 		return nil
 	}
-	_, err := Docker.NetworkCreate(ctx, mode.NetworkName(), network.CreateOptions{Labels: labels})
+	opts := network.CreateOptions{Labels: labels}
+	if ShouldUseStaticHosts() && mode.NetworkName() == staticNetName {
+		opts.IPAM = &network.IPAM{Config: []network.IPAMConfig{{
+			Subnet:  staticSubnet,
+			Gateway: staticGateway,
+		}}}
+	}
+	_, err := Docker.NetworkCreate(ctx, mode.NetworkName(), opts)
 	// if error is network already exists, no need to propagate to user
 	if errdefs.IsConflict(err) || errors.Is(err, podman.ErrNetworkExists) {
 		return nil
@@ -137,6 +144,10 @@ func DockerRemoveAll(ctx context.Context, w io.Writer, projectId string) error {
 		} else if viper.GetBool("DEBUG") {
 			fmt.Fprintln(os.Stderr, "Pruned volumes:", report.VolumesDeleted)
 		}
+	}
+	// Avoid pruning networks when running without Docker DNS. Pruning leaves stale bridges behind.
+	if ShouldUseStaticHosts() {
+		return nil
 	}
 	// Remove networks.
 	if report, err := Docker.NetworksPrune(ctx, args); err != nil {
@@ -266,10 +277,35 @@ func DockerStart(ctx context.Context, config container.Config, hostConfig contai
 	config.Labels[composeProjectLabel] = Config.ProjectId
 	// Configure container network
 	hostConfig.ExtraHosts = append(hostConfig.ExtraHosts, extraHosts...)
+	if ShouldUseStaticHosts() && len(StaticHostEntries()) > 0 {
+		hostConfig.ExtraHosts = append(hostConfig.ExtraHosts, StaticHostEntries()...)
+	}
+	if ShouldUseStaticHosts() && len(hostConfig.DNS) == 0 {
+		// Bypass Docker's embedded DNS (127.0.0.11) when iptables is disabled.
+		hostConfig.DNS = []string{"1.1.1.1", "8.8.8.8"}
+	}
 	if networkId := viper.GetString("network-id"); len(networkId) > 0 {
 		hostConfig.NetworkMode = container.NetworkMode(networkId)
 	} else if len(hostConfig.NetworkMode) == 0 {
 		hostConfig.NetworkMode = container.NetworkMode(NetId)
+	}
+	if ShouldUseStaticHosts() && hostConfig.NetworkMode == container.NetworkMode(staticNetName) {
+		if ip, ok := StaticIPFor(containerName); ok {
+			if networkingConfig.EndpointsConfig == nil {
+				networkingConfig.EndpointsConfig = map[string]*network.EndpointSettings{}
+			}
+			endpoint := networkingConfig.EndpointsConfig[NetId]
+			if endpoint == nil {
+				endpoint = &network.EndpointSettings{}
+				networkingConfig.EndpointsConfig[NetId] = endpoint
+			}
+			if endpoint.IPAMConfig == nil {
+				endpoint.IPAMConfig = &network.EndpointIPAMConfig{}
+			}
+			if endpoint.IPAMConfig.IPv4Address == "" {
+				endpoint.IPAMConfig.IPv4Address = ip
+			}
+		}
 	}
 	if err := DockerNetworkCreateIfNotExists(ctx, hostConfig.NetworkMode, config.Labels); err != nil {
 		return "", err
