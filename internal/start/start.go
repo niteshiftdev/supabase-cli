@@ -44,11 +44,15 @@ import (
 	"github.com/supabase/cli/pkg/config"
 )
 
-func Run(ctx context.Context, fsys afero.Fs, excludedContainers []string, ignoreHealthCheck bool) error {
+func Run(ctx context.Context, fsys afero.Fs, excludedContainers []string, ignoreHealthCheck bool, dataRoot string) error {
 	// Sanity checks.
 	{
 		if err := flags.LoadConfig(fsys); err != nil {
 			return err
+		}
+		// Override DataRoot from flag if provided (flag takes precedence over config.toml)
+		if len(dataRoot) > 0 {
+			utils.Config.Local.DataRoot = dataRoot
 		}
 		if err := utils.InitStaticHosts(ctx); err != nil {
 			return err
@@ -224,6 +228,13 @@ func run(ctx context.Context, fsys afero.Fs, excludedContainers []string, dbConf
 	notExcluded := func(sc types.ServiceConfig) bool {
 		val, ok := excluded[sc.Name]
 		return !val || !ok
+	}
+
+	// Create data directories when using custom data root
+	if len(utils.Config.Local.DataRoot) > 0 {
+		if err := createDataDirectories(utils.Config.Local.DataRoot); err != nil {
+			return err
+		}
 	}
 
 	jwks, err := utils.Config.Auth.ResolveJWKS(ctx)
@@ -994,6 +1005,12 @@ EOF
 	// Start Storage.
 	if isStorageEnabled {
 		dockerStoragePath := "/mnt"
+		// Use bind mount instead of named volume when DataRoot is specified
+		storageBinds := []string{utils.StorageId + ":" + dockerStoragePath}
+		if len(utils.Config.Local.DataRoot) > 0 {
+			storagePath := filepath.Join(utils.Config.Local.DataRoot, "storage")
+			storageBinds = []string{storagePath + ":" + dockerStoragePath}
+		}
 		if _, err := utils.DockerStart(
 			ctx,
 			container.Config{
@@ -1036,7 +1053,7 @@ EOF
 			},
 			container.HostConfig{
 				RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
-				Binds:         []string{utils.StorageId + ":" + dockerStoragePath},
+				Binds:         storageBinds,
 			},
 			network.NetworkingConfig{
 				EndpointsConfig: map[string]*network.EndpointSettings{
@@ -1320,4 +1337,20 @@ func formatMapForEnvConfig(input map[string]string, output *bytes.Buffer) {
 			output.WriteString(",")
 		}
 	}
+}
+
+// createDataDirectories creates the required subdirectories under the data root.
+// These directories are used as bind mount targets instead of Docker named volumes.
+func createDataDirectories(dataRoot string) error {
+	dirs := []string{
+		filepath.Join(dataRoot, "db"),
+		filepath.Join(dataRoot, "storage"),
+	}
+	for _, dir := range dirs {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return errors.Errorf("failed to create data directory %s: %w", dir, err)
+		}
+	}
+	fmt.Fprintf(os.Stderr, "Using custom data root: %s\n", dataRoot)
+	return nil
 }

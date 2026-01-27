@@ -123,6 +123,13 @@ func NewHostConfig() container.HostConfig {
 			utils.DbId + ":/var/lib/postgresql/data",
 		},
 	}
+	// Use bind mount instead of named volume when DataRoot is specified
+	if len(utils.Config.Local.DataRoot) > 0 {
+		dbPath := filepath.Join(utils.Config.Local.DataRoot, "db")
+		hostConfig.Binds = []string{
+			dbPath + ":/var/lib/postgresql/data",
+		}
+	}
 	if utils.Config.Db.MajorVersion <= 14 {
 		hostConfig.Tmpfs = map[string]string{"/docker-entrypoint-initdb.d": ""}
 	}

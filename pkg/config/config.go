@@ -151,11 +151,19 @@ type (
 		Functions    FunctionConfig `toml:"functions"`
 		Analytics    analytics      `toml:"analytics"`
 		Experimental experimental   `toml:"experimental"`
+		Local        local          `toml:"local"`
 	}
 
 	config struct {
 		baseConfig
 		Remotes map[string]baseConfig `toml:"remotes"`
+	}
+
+	local struct {
+		// DataRoot specifies a custom directory for storing persistent data (database, storage).
+		// When set, bind mounts are used instead of Docker named volumes.
+		// Example: /root/.supabase-data
+		DataRoot string `toml:"data_root"`
 	}
 
 	realtime struct {
