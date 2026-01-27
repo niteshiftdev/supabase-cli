@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"testing"
 
@@ -31,7 +33,7 @@ func TestStartCommand(t *testing.T) {
 		fsys := afero.NewMemMapFs()
 		require.NoError(t, afero.WriteFile(fsys, utils.ConfigPath, []byte("malformed"), 0644))
 		// Run test
-		err := Run(context.Background(), fsys, []string{}, false)
+		err := Run(context.Background(), fsys, []string{}, false, "")
 		// Check error
 		assert.ErrorContains(t, err, "toml: expected = after a key, but the document ends there")
 	})
@@ -47,7 +49,7 @@ func TestStartCommand(t *testing.T) {
 			Get("/v" + utils.Docker.ClientVersion() + "/containers").
 			ReplyError(errors.New("network error"))
 		// Run test
-		err := Run(context.Background(), fsys, []string{}, false)
+		err := Run(context.Background(), fsys, []string{}, false, "")
 		// Check error
 		assert.ErrorContains(t, err, "network error")
 		assert.Empty(t, apitest.ListUnmatchedRequests())
@@ -84,7 +86,7 @@ func TestStartCommand(t *testing.T) {
 			Reply(http.StatusOK).
 			JSON(running)
 		// Run test
-		err := Run(context.Background(), fsys, []string{}, false)
+		err := Run(context.Background(), fsys, []string{}, false, "")
 		// Check error
 		assert.NoError(t, err)
 		assert.Empty(t, apitest.ListUnmatchedRequests())
@@ -252,6 +254,46 @@ func TestDatabaseStart(t *testing.T) {
 		// Check error
 		assert.NoError(t, err)
 		assert.Empty(t, apitest.ListUnmatchedRequests())
+	})
+}
+
+func TestCreateDataDirectories(t *testing.T) {
+	t.Run("creates db and storage directories", func(t *testing.T) {
+		// Setup temp directory
+		tempDir := t.TempDir()
+		dataRoot := filepath.Join(tempDir, "supabase-data")
+
+		// Run test
+		err := createDataDirectories(dataRoot)
+
+		// Check no error
+		assert.NoError(t, err)
+
+		// Check directories exist
+		dbDir := filepath.Join(dataRoot, "db")
+		storageDir := filepath.Join(dataRoot, "storage")
+
+		dbInfo, err := os.Stat(dbDir)
+		assert.NoError(t, err)
+		assert.True(t, dbInfo.IsDir())
+
+		storageInfo, err := os.Stat(storageDir)
+		assert.NoError(t, err)
+		assert.True(t, storageInfo.IsDir())
+	})
+
+	t.Run("succeeds if directories already exist", func(t *testing.T) {
+		// Setup temp directory with existing dirs
+		tempDir := t.TempDir()
+		dataRoot := filepath.Join(tempDir, "supabase-data")
+		require.NoError(t, os.MkdirAll(filepath.Join(dataRoot, "db"), 0755))
+		require.NoError(t, os.MkdirAll(filepath.Join(dataRoot, "storage"), 0755))
+
+		// Run test
+		err := createDataDirectories(dataRoot)
+
+		// Check no error (idempotent)
+		assert.NoError(t, err)
 	})
 }
 

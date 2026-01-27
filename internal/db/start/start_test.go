@@ -309,6 +309,39 @@ func TestSetupDatabase(t *testing.T) {
 		assert.Empty(t, apitest.ListUnmatchedRequests())
 	})
 }
+func TestNewHostConfig(t *testing.T) {
+	t.Run("uses named volume by default", func(t *testing.T) {
+		// Setup
+		utils.DbId = "supabase_db_test"
+		utils.Config.Db.Port = 54322
+		utils.Config.Local.DataRoot = ""
+
+		// Run test
+		hostConfig := NewHostConfig()
+
+		// Check volume binding uses named volume
+		assert.Len(t, hostConfig.Binds, 1)
+		assert.Equal(t, "supabase_db_test:/var/lib/postgresql/data", hostConfig.Binds[0])
+	})
+
+	t.Run("uses bind mount when DataRoot is set", func(t *testing.T) {
+		// Setup
+		utils.DbId = "supabase_db_test"
+		utils.Config.Db.Port = 54322
+		utils.Config.Local.DataRoot = "/custom/data/root"
+		defer func() {
+			utils.Config.Local.DataRoot = ""
+		}()
+
+		// Run test
+		hostConfig := NewHostConfig()
+
+		// Check volume binding uses bind mount with custom path
+		assert.Len(t, hostConfig.Binds, 1)
+		assert.Equal(t, "/custom/data/root/db:/var/lib/postgresql/data", hostConfig.Binds[0])
+	})
+}
+
 func TestStartDatabaseWithCustomSettings(t *testing.T) {
 	t.Run("starts database with custom MaxConnections", func(t *testing.T) {
 		// Setup
